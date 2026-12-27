@@ -4,3 +4,6 @@ ansible/group_vars/all.yml
 ansible/inventory.ini
 __pycache__/
 *.pyc
+
+media/subtitle-sync-whisper/state/
+media/subtitle-sync-whisper/reports/

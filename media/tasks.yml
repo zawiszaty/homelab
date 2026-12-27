@@ -19,6 +19,8 @@
     - bazarr/data
     - jellyseerr/data
     - jellyseerr/jelly-bridge
+    - subtitle-sync-whisper/state
+    - subtitle-sync-whisper/reports
 
 - name: Ensure Seerr config is writable by its container user
   file:
@@ -40,8 +42,14 @@
     dest: "{{ remote_dir }}/tvp-stream/"
     mode: "0644"
 
+- name: Copy the Whisper subtitle alignment worker
+  copy:
+    src: ../media/subtitle-sync-whisper/
+    dest: "{{ remote_dir }}/subtitle-sync-whisper/"
+    mode: "0644"
+
 - name: Docker compose up -d
-  command: docker compose up -d --force-recreate
+  command: docker compose up -d --build --force-recreate
   args:
     chdir: "{{ remote_dir }}"
 

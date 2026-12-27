@@ -1,82 +1,70 @@
-## Homelab
+# Homelab
 
-Ansible + Docker Compose setup for my homelab services. It installs Docker
-on target hosts and deploys:
+This repository uses Ansible to configure hosts, install Docker, and deploy services with Docker Compose.
 
-- media stack (Jellyfin, *arr apps, qBittorrent, Seerr, etc.)
-- infrastructure (reverse proxy, Authentik, observability stack)
-- Immich
-- Our New Home (weekly real estate search agent)
+## Services
 
-## What gets deployed
+| Directory | Services |
+| --- | --- |
+| `media/` | Jellyfin, Seerr, Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr, Autosubsync, Whisper, TVP Stream, and a separate flare-bypasser stack |
+| `infrastructure/` | Nginx Proxy Manager, Authentik, n8n, Prometheus, Loki, Grafana, Promtail, and Node Exporter |
+| `immich/` | Photo and video management |
+| `our-new-home/` | A weekly real estate search agent deployed from a private repository |
+| `workers/` | Node Exporter for worker hosts |
 
-- Media stack: Jellyfin, Sonarr, Radarr, Prowlarr, qBittorrent, Bazarr,
-  Seerr, plus a flare-bypasser side stack.
-- Infrastructure stack: reverse proxy, Authentik, n8n, and the observability
-  stack (Prometheus, Loki, Grafana, Promtail, node-exporter).
-- Immich: photo management stack.
+Ansible also manages Samba on the NAS and schedules maintenance on both hosts.
+See [Security and maintenance](docs/security.md) for access controls, alerts, and automatic reboot windows.
 
-## Repository layout
+## Deployment
 
-- `ansible/` playbooks, inventory, and templates.
-- `media/` docker-compose + Ansible tasks for the media stack.
-- `infrastructure/` docker-compose + observability stack.
-- `immich/` docker-compose + Ansible tasks for Immich.
-- `our-new-home/` Ansible tasks that clone the private application repository.
-- `workers/` docker-compose for worker observability.
-- `run.sh` one-shot runner for the main playbooks.
+Install Ansible on the control machine and verify SSH key access and sudo privileges on each host.
 
-## Usage (minimal)
+1. Copy the example configuration files.
 
-1) Copy vars and edit:
-```
-cp ansible/group_vars/all.example ansible/group_vars/all.yml
-```
-2) Copy `ansible/inventory.example.ini` to `ansible/inventory.ini` and set your hosts.
-3) Run the playbooks:
-```
-./run.sh
-```
+   ```bash
+   cp ansible/group_vars/all.example ansible/group_vars/all.yml
+   cp ansible/inventory.example.ini ansible/inventory.ini
+   ```
 
-Requires Ansible and SSH access to the hosts listed in the inventory.
+2. Set the host addresses and SSH users in the inventory. Keep the host names
+   `nas` and `serwer1`, which the playbooks use to identify the servers.
+3. Edit `ansible/group_vars/all.yml`. Set the storage paths, service domain,
+   credentials, and Samba shares. Set `samba_password` only when creating the
+   Samba account. Configure a dedicated deploy key for `our_new_home_repo`.
+4. Protect the variables with Ansible Vault. Keep the local inventory, secrets,
+   and Vault password out of Git.
+5. Check the playbooks before deploying.
 
-Deploy the real estate agent separately with `./deploy-our-new-home.sh`.
-Set `our_new_home_repo` to the private repository URL and configure a dedicated deploy key.
-Ansible renders the remote `.env` from the `our_new_home_*` secrets in Vault.
+   ```bash
+   ./run.sh --syntax-check
+   ./run.sh
+   ```
 
-## Configuration notes
+To deploy only the real estate agent, run `./deploy-our-new-home.sh`.
+Ansible generates its remote `.env` file from the `our_new_home_*` variables.
 
-- `ansible/group_vars/all.yml` is required. It defines `remote_dir`,
-  `remote_user`, and Authentik secrets.
-- `ansible/inventory.ini` controls the `servers` and `workers` host groups.
-- Some services expect local ports and disks to be available on the target hosts.
-- Samba is installed directly on the `nas` host as a system service (not a container) via `ansible/samba.yml`.
-- Grafana uses a hybrid model: dashboards from repo are provisioned into
-  folder `Provisioned`, while custom dashboards should be created in other
-  folders in UI (for example `Custom`) to avoid being overwritten by deploy.
+## Media services
 
-## Samba (system-level on NAS)
+Seerr retains the `jellyseerr` service name and data directory so that existing
+clients and configuration paths continue to work.
 
-1) In `ansible/group_vars/all.yml`, set:
-- `samba_user`
-- `samba_password` (initial setup only)
-- `samba_shares` (paths to export over SMB)
-2) Run `./run.sh` to apply playbooks including Samba setup.
+The Whisper worker runs alongside Autosubsync. It compares subtitle text with
+speech in the same language and writes a separate file such as
+`movie.en.whisper.srt`. It leaves the original subtitles intact and skips
+language mismatches. If alignment fails, the worker can write a transcript
+instead. Set `WHISPER_GENERATE_FALLBACK=false` to disable this behavior.
 
-## Typical flow
+The default model is `small`. To change it, set `WHISPER_MODEL_SIZE` in the
+media stack's remote `.env` file. The worker stores JSON reports in
+`subtitle-sync-whisper/reports/` and processing state in `subtitle-sync-whisper/state/`.
 
-1) Add hosts to the inventory.
-2) Fill in group vars.
-3) Run `./run.sh` to install Docker and deploy stacks.
+## Backups and monitoring
 
-## Backups
+The database backup job covers Authentik, Immich, and Nextcloud. It can copy
+database dumps to Google Drive using Restic and rclone. Media and user files
+are outside the scope of this job. See [Backup and restore](docs/backup-and-restore.md).
 
-- PostgreSQL backups (Authentik + Immich) can be enabled via variables in
-  `ansible/group_vars/all.yml`.
-- Optional offsite backup to Google Drive is supported through Restic + Rclone.
-- Details: `docs/backup-and-restore.md`.
-
-## Grafana As Code
-
-- Provisioned dashboards live in `infrastructure/observability/grafana/dashboards`.
-- New health dashboard: `Homelab Healthcheck` (backup freshness + monitored targets).
+Grafana loads dashboards from `infrastructure/observability/grafana/dashboards/`
+into the `Provisioned` folder. Use the `Homelab Healthcheck` dashboard to check
+backup freshness and monitored hosts. Save custom dashboards in a separate
+folder to keep them across deployments.

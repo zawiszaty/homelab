@@ -149,3 +149,29 @@ services:
       - ./movies:/movies
       - ./tv:/tv
     restart: unless-stopped
+
+  subtitle-sync-whisper:
+    build:
+      context: ./subtitle-sync-whisper
+    container_name: subtitle-sync-whisper
+    environment:
+      - TZ=Etc/UTC
+      - MEDIA_ROOTS=/movies,/tv
+      - MODEL_SIZE=${WHISPER_MODEL_SIZE:-small}
+      - DEVICE=${WHISPER_DEVICE:-cpu}
+      - COMPUTE_TYPE=${WHISPER_COMPUTE_TYPE:-int8}
+      - VAD_FILTER=${WHISPER_VAD_FILTER:-true}
+      - CPU_THREADS=${WHISPER_CPU_THREADS:-4}
+      - MIN_CONFIDENCE=${WHISPER_MIN_CONFIDENCE:-0.78}
+      - GENERATE_FALLBACK=${WHISPER_GENERATE_FALLBACK:-true}
+      - TARGET_SUBTITLE=${WHISPER_TARGET_SUBTITLE:-}
+      - POLL_SECONDS=${WHISPER_POLL_SECONDS:-600}
+      - STATE_DIR=/state
+      - REPORT_DIR=/reports
+      - OUTPUT_SUFFIX=.whisper
+    volumes:
+      - ./movies:/movies
+      - ./tv:/tv
+      - ./subtitle-sync-whisper/state:/state
+      - ./subtitle-sync-whisper/reports:/reports
+    restart: unless-stopped
