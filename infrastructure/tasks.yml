@@ -21,10 +21,11 @@
     mode: "0755"
 
 - name: Write infrastructure .env
+  no_log: true
   template:
     src: "{{ playbook_dir }}/templates/infrastructure.env.j2"
     dest: "{{ infrastructure_dir }}/.env"
-    mode: "0755"
+    mode: "0600"
 
 - name: Docker compose up -d (infrastructure)
   command: docker compose up -d --force-recreate
@@ -37,12 +38,24 @@
     dest: "{{ infrastructure_dir }}/observability"
     mode: "0755"
 
+- name: Render worker monitoring target from inventory
+  template:
+    src: "{{ playbook_dir }}/../infrastructure/observability/prometheus/prometheus.yml"
+    dest: "{{ infrastructure_dir }}/observability/prometheus/prometheus.yml"
+    mode: "0644"
+
 - name: Remove legacy Grafana alerting rules directory
   file:
     path: "{{ infrastructure_dir }}/observability/grafana/provisioning/alerting/rules"
     state: absent
 
+- name: Read Docker socket group
+  stat:
+    path: /var/run/docker.sock
+  register: docker_socket
+
 - name: Write observability .env
+  no_log: true
   template:
     src: "{{ playbook_dir }}/templates/observability.env.j2"
     dest: "{{ infrastructure_dir }}/observability/.env"
@@ -89,6 +102,7 @@
   when: backup_enabled | default(false)
 
 - name: Install restic environment file
+  no_log: true
   template:
     src: "{{ playbook_dir }}/templates/restic.env.j2"
     dest: /etc/homelab/restic.env

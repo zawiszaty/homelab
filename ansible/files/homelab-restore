@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+cd /mnt/storage/backups
+id=
+cleanup() {
+  if [[ -n "$id" ]]; then docker rm -fv "$id" >/dev/null; id=; fi
+}
+trap cleanup EXIT
+latest() {
+  find "$1" -maxdepth 1 -name "$2" -type f -size +0 -mmin -2160 | sort | tail -1
+}
+start() {
+  local image
+  image=$(docker inspect -f '{{.Image}}' "$1")
+  shift
+  id=$(docker run -d --network none --memory 2g --cpus 2 "$@" "$image")
+  for i in {1..90}; do
+    if [[ $(docker exec "$id" cat /proc/1/comm 2>/dev/null) =~ ^(postgres|mariadbd)$ ]]; then return; fi
+    sleep 1
+  done
+  return 1
+}
+for db in authentik immich; do
+  dir=infrastructure
+  service=infrastructure-postgresql-1
+  if [[ $db == immich ]]; then dir=immich; service=immich_postgres; fi
+  file=$(latest "postgres/$dir" "$db-*.dump")
+  test -n "$file"
+  start "$service" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB="$db"
+  for i in {1..60}; do docker exec "$id" pg_isready -U postgres -d "$db" >/dev/null && break; sleep 1; done
+  docker exec -i "$id" pg_restore -U postgres --no-owner --no-acl -xe -d "$db" < "$file"
+  test "$(docker exec "$id" psql -U postgres -d "$db" -Atc "select count(*) from pg_tables where schemaname='public'")" -gt 0
+  cleanup
+done
+file=$(latest mariadb/nextcloud 'nextcloud-*.sql.gz')
+test -n "$file"
+start nextcloud-db -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -e MARIADB_DATABASE=restore
+for i in {1..60}; do docker exec "$id" healthcheck.sh --connect --innodb_initialized >/dev/null && break; sleep 1; done
+gzip -dc "$file" | docker exec -i "$id" mariadb restore
+test "$(docker exec "$id" mariadb restore -Nse 'select count(*) from information_schema.tables where table_schema=database()')" -gt 0
+cleanup
+touch /var/lib/homelab/restore

@@ -3,11 +3,6 @@
   become: true
 
   tasks:
-    - name: Validate Samba password is provided
-      fail:
-        msg: "Set samba_password in ansible/group_vars/all.yml before running Samba setup."
-      when: (samba_password | default('') | length) == 0
-
     - name: Install Samba packages
       apt:
         name:
@@ -21,14 +16,35 @@
         name: "{{ samba_user | default(remote_user) }}"
         state: present
 
-    - name: Ensure Samba share directories exist
+    - name: Reject shares exposing the storage root
+      assert:
+        that:
+          - item.path in ['/srv/samba/storage', remote_dir ~ '/movies', remote_dir ~ '/music', remote_dir ~ '/tv', remote_dir ~ '/downloads', remote_dir ~ '/XD']
+      loop: "{{ samba_shares }}"
+
+    - name: Prepare isolated Home Assistant share
       file:
-        path: "{{ item.path }}"
+        path: /srv/samba/storage
         state: directory
-        owner: "{{ item.owner | default(remote_user) }}"
-        group: "{{ item.group | default(remote_user) }}"
-        mode: "{{ item.mode | default('0775') }}"
-      loop: "{{ samba_shares | default([]) }}"
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Restrict Home Assistant backups
+      file:
+        path: "{{ remote_dir }}/ha_backup"
+        state: directory
+        owner: "{{ samba_user }}"
+        group: "{{ samba_user }}"
+        mode: '0700'
+
+    - name: Mount only Home Assistant backups in the compatibility share
+      ansible.posix.mount:
+        path: /srv/samba/storage/ha_backup
+        src: "{{ remote_dir }}/ha_backup"
+        fstype: none
+        opts: bind
+        state: mounted
 
     - name: Configure Samba
       template:
@@ -37,17 +53,28 @@
         owner: root
         group: root
         mode: "0644"
+        validate: "testparm -s %s"
       notify: Restart Samba
 
-    - name: Ensure Samba password for user is set
-      shell: |
-        set -euo pipefail
-        if pdbedit -L | cut -d: -f1 | grep -qx "{{ samba_user | default(remote_user) }}"; then
-          exit 0
-        fi
-        printf '%s\n%s\n' "{{ samba_password }}" "{{ samba_password }}" | smbpasswd -a -s "{{ samba_user | default(remote_user) }}"
-      args:
-        executable: /bin/bash
+    - name: Check Samba account
+      command: pdbedit -L -u {{ samba_user | default(remote_user) }}
+      register: samba_account
+      changed_when: false
+      failed_when: samba_account.rc not in [0, 1, 255]
+
+    - name: Require an initial password only for a new Samba account
+      fail:
+        msg: Set samba_password in Vault for initial provisioning and remove it after setup.
+      when:
+        - samba_account.rc != 0
+        - (samba_password | default('') | length) == 0
+
+    - name: Set the initial password for a new Samba account
+      no_log: true
+      command:
+        argv: [smbpasswd, -a, -s, "{{ samba_user | default(remote_user) }}"]
+        stdin: "{{ samba_password }}\n{{ samba_password }}"
+      when: samba_account.rc != 0
 
     - name: Enable and start Samba services
       systemd:

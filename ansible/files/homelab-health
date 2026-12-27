@@ -1,0 +1,73 @@
+#!/usr/bin/python3
+import json
+import re
+import ssl
+import subprocess
+import time
+from pathlib import Path
+
+def run(*args):
+    return subprocess.check_output(args, timeout=100, text=True, stderr=subprocess.STDOUT).strip()
+
+metrics = []
+def add(name, value, **labels):
+    key = ','.join(f'{k}={json.dumps(v)}' for k,v in labels.items())
+    metrics.append(f'homelab_{name}{{{key}}} {value}')
+
+nas = Path('/etc/homelab/nas').exists()
+for stamp, name in [('update-success','apt_refresh'), ('unattended-upgrades','apt_install')]:
+    p = Path('/var/lib/apt/periodic') / (stamp + '-stamp')
+    add(name+'_timestamp_seconds', int(p.stat().st_mtime) if p.exists() else 0)
+total, security = map(int, run('/usr/lib/update-notifier/apt-check').split(';'))
+add('packages_pending', total)
+add('security_pending', security)
+add('reboot_required', int(Path('/run/reboot-required').exists()))
+for unit in ('apt-daily','apt-daily-upgrade'):
+    add('apt_failed', int(run('systemctl','show',unit,'--value','-p','Result') != 'success'), unit=unit)
+
+types = {}
+for line in run('smartctl','--scan').splitlines():
+    if ' -d ' in line:
+        dev, _, kind, *_ = line.split()
+        types[dev] = kind
+for line in run('lsblk','-dnpo','NAME,TYPE').splitlines():
+    disk, kind = line.split()
+    if kind != 'disk':
+        continue
+    args = ['smartctl','-H','-j']
+    if disk in types:
+        args += ['-d',types[disk]]
+    try:
+        result = subprocess.run(args+[disk], capture_output=True, timeout=25)
+        ok = json.loads(result.stdout)['smart_status']['passed']
+        add('smart_ok', int(ok), disk=disk)
+    except (ValueError, KeyError, subprocess.TimeoutExpired):
+        add('smart_ok', -1, disk=disk)
+
+if nas:
+    md = Path('/sys/block/md0/md/degraded')
+    add('raid_degraded', int(md.read_text()) if md.exists() else -1)
+    npm = Path('/mnt/storage/infrastructure/infrastructure/nginx_proxydata')
+    configs = list((npm/'data/nginx/proxy_host').glob('*.conf'))
+    add('proxy_hosts',len(configs))
+    for conf in configs:
+        match = re.search(r'(?m)^\s*ssl_certificate\s+/etc/letsencrypt/([^;]+);',conf.read_text())
+        expires = 0
+        if match:
+            try:
+                date = run('openssl','x509','-noout','-enddate','-in',str(npm/'letsencrypt'/match[1])).split('=',1)[1]
+                expires = ssl.cert_time_to_seconds(date)
+            except (ValueError, subprocess.SubprocessError):
+                pass
+        add('cert_expiry_timestamp_seconds', expires, proxy=conf.stem)
+    for name in ('diun','weekly','restore'):
+        stamp = Path('/var/lib/homelab') / name
+        failed = run('systemctl','show','homelab-'+name,'--value','-p','Result') != 'success'
+        add('job_failed', int(failed), task=name)
+        add(name+'_timestamp_seconds',int(stamp.stat().st_mtime) if stamp.exists() else 0)
+add('health_timestamp_seconds',int(time.time()))
+out = Path('/var/lib/node_exporter/textfile_collector/homelab_health.prom')
+tmp = out.with_suffix('.tmp')
+tmp.write_text('\n'.join(metrics)+'\n')
+tmp.chmod(0o644)
+tmp.replace(out)

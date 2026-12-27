@@ -1,0 +1,73 @@
+- name: Restrict SSH to keys after verifying access
+  hosts: all
+  become: true
+  serial: 1
+  tasks:
+    - name: Verify independent key login
+      command: ssh -o BatchMode=yes -o PasswordAuthentication=no -o ControlPath=none {{ hostvars[inventory_hostname].ansible_user }}@{{ hostvars[inventory_hostname].ansible_host }} true
+      delegate_to: localhost
+      become: false
+      changed_when: false
+    - name: Require keys for SSH
+      copy:
+        dest: /etc/ssh/sshd_config.d/00-homelab.conf
+        content: |
+          PermitRootLogin no
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PubkeyAuthentication yes
+        mode: '0644'
+      register: ssh_config
+    - name: Validate sshd configuration
+      command: /usr/sbin/sshd -t
+      changed_when: false
+    - name: Reload SSH
+      service:
+        name: ssh
+        state: reloaded
+      when: ssh_config.changed
+    - name: Install dedicated Docker forwarding rules
+      template:
+        src: templates/homelab.nft.j2
+        dest: /etc/homelab.nft
+        mode: '0600'
+        validate: /usr/sbin/nft -c -f %s
+      register: rules
+    - name: Persist forwarding rules independently of Docker
+      copy:
+        dest: /etc/systemd/system/homelab-firewall.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Homelab Docker port restrictions
+          Before=docker.service
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/sbin/nft -f /etc/homelab.nft
+          [Install]
+          WantedBy=multi-user.target
+      register: unit
+    - name: Activate firewall
+      systemd:
+        name: homelab-firewall
+        enabled: true
+        daemon_reload: true
+        state: "{{ 'restarted' if rules.changed or unit.changed else 'started' }}"
+    - name: Configure local RAID event logging on NAS
+      when: inventory_hostname == 'nas'
+      block:
+        - name: Check existing RAID alert handlers
+          command: grep -E '^(MAILADDR|PROGRAM)[[:space:]]' /etc/mdadm/mdadm.conf
+          register: raid_handlers
+          failed_when: raid_handlers.rc > 1
+          changed_when: false
+        - name: Use system logger when no handler is configured
+          lineinfile:
+            path: /etc/mdadm/mdadm.conf
+            line: PROGRAM /usr/bin/logger
+          when: raid_handlers.rc == 1
+        - name: Start RAID monitoring
+          service:
+            name: mdmonitor
+            state: started

@@ -6,4 +6,4 @@ scrape_configs:
       - targets: ["node-exporter:9100"]
   - job_name: serwer1
     static_configs:
-      - targets: ["192.168.0.171:9100"]
+      - targets: ["{{ hostvars['serwer1'].ansible_host }}:9100"]

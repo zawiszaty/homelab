@@ -1,0 +1,145 @@
+- name: Monitor updates and hardware
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    jobs: "{{ ['health','containers','diun','weekly','restore'] if inventory_hostname == 'nas' else ['health','containers'] }}"
+    calendars:
+      health: hourly
+      containers: minutely
+      diun: '*-*-* 08:15:00 Europe/Warsaw'
+      restore: '*-*-01 06:00:00 Europe/Warsaw'
+      weekly: 'Mon *-*-* 09:00:00 Europe/Warsaw'
+  tasks:
+    - file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - /var/lib/node_exporter/textfile_collector
+        - /etc/systemd/system/apt-daily.service.d
+    - file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0750'
+      loop: [/etc/homelab, /var/lib/homelab]
+    - name: Capture the expected containers once
+      shell: |
+        set -o pipefail
+        docker ps --format '{{ "{{.Names}}" }}' | grep -v '^homelab-diun$' | sort > expected.tmp
+        mv expected.tmp expected-containers
+      args:
+        chdir: /var/lib/homelab
+        creates: /var/lib/homelab/expected-containers
+        executable: /bin/bash
+    - name: Limit index refresh time without interrupting package installs
+      copy:
+        dest: /etc/systemd/system/apt-daily.service.d/timeout.conf
+        content: |
+          [Service]
+          TimeoutStartSec=45min
+        mode: '0644'
+    - copy:
+        dest: /etc/apt/apt.conf.d/99homelab-periodic
+        mode: '0644'
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+          Acquire::Retries "3";
+          Acquire::http::Timeout "45";
+          Acquire::https::Timeout "45";
+    - systemd:
+        name: "{{ item }}.timer"
+        daemon_reload: true
+        state: started
+        enabled: true
+      loop: [apt-daily, apt-daily-upgrade]
+    - name: Configure reporting on NAS
+      when: inventory_hostname == 'nas'
+      block:
+        - copy:
+            dest: /etc/homelab/nas
+            content: ''
+            mode: '0600'
+        - copy:
+            content: "{{ grafana_slack_webhook_url }}"
+            dest: /etc/homelab/slack
+            mode: '0600'
+          no_log: true
+    - copy:
+        src: "files/homelab-{{ item }}"
+        dest: "/usr/local/bin/homelab-{{ item }}"
+        mode: '0750'
+      loop: "{{ jobs }}"
+    - copy:
+        dest: "/etc/systemd/system/homelab-{{ item }}.service"
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Homelab {{ item }}
+          After=network-online.target docker.service
+          [Service]
+          Type=oneshot
+          TimeoutStartSec=20min
+          ExecStart=/usr/local/bin/homelab-{{ item }}
+      loop: "{{ jobs }}"
+    - copy:
+        dest: "/etc/systemd/system/homelab-{{ item }}.timer"
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Schedule homelab {{ item }}
+          [Timer]
+          OnCalendar={{ calendars[item] }}
+          Persistent=true
+          [Install]
+          WantedBy=timers.target
+      loop: "{{ jobs }}"
+      register: timers
+    - systemd:
+        name: "homelab-{{ item }}.timer"
+        daemon_reload: true
+        enabled: true
+        state: "{{ 'restarted' if timers.changed else 'started' }}"
+      loop: "{{ jobs }}"
+    - name: Enable textfile collection on worker
+      when: inventory_hostname in groups['workers']
+      block:
+        - copy:
+            src: ../workers/docker-compose.yml
+            dest: "{{ remote_dir }}/observability/docker-compose.yml"
+            backup: true
+            mode: '0644'
+        - command: docker compose up -d --no-deps --pull never node-exporter
+          args:
+            chdir: "{{ remote_dir }}/observability"
+    - apt:
+        name: [smartmontools, unattended-upgrades, update-notifier-common]
+        state: present
+        lock_timeout: 600
+    - systemd:
+        name: homelab-health.service
+        state: started
+    - systemd:
+        name: homelab-containers.service
+        state: started
+
+- name: Add maintenance alerts to Grafana
+  hosts: nas
+  become: true
+  gather_facts: false
+  vars:
+    alert_dir: "{{ remote_dir }}/infrastructure/observability/grafana/provisioning/alerting"
+  tasks:
+    - template:
+        src: templates/maintenance-alerts.yml.j2
+        dest: "{{ alert_dir }}/maintenance.yml"
+        mode: '0644'
+      register: maintenance_rules
+    - copy:
+        src: ../infrastructure/observability/grafana/provisioning/alerting/alerts.yml
+        dest: "{{ alert_dir }}/alerts.yml"
+        mode: '0644'
+      register: existing_rules
+    - command: docker restart observability-grafana-1
+      when: maintenance_rules.changed or existing_rules.changed

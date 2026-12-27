@@ -1,13 +1,16 @@
 remote_dir: /mnt/storage
 remote_user: <user>
-# Dodaj te wartości do all.yml przez `ansible-vault encrypt_string`.
+# Store secrets and deployment settings in Ansible Vault.
+homelab_domain: example.org
+homelab_vpn_network: ""
+our_new_home_repo: git@github.com:example/our-new-home.git
 our_new_home_otodom_key: ""
 our_new_home_slack_bot_token: ""
 our_new_home_slack_app_token: ""
 our_new_home_slack_channel_id: ""
 our_new_home_postgres_password: ""
-authentik_pg_pass: "" // openssl rand -base64 36 | tr -d '\n'
-authentik_secret_key: "" // openssl rand -base64 60 | tr -d '\n'
+authentik_pg_pass: "" # openssl rand -base64 36 | tr -d '\n'
+authentik_secret_key: "" # openssl rand -base64 60 | tr -d '\n'
 grafana_oauth_client_id: ""
 grafana_oauth_client_secret: ""
 grafana_slack_webhook_url: ""
@@ -15,9 +18,9 @@ n8n_encryption_key: "" # openssl rand -hex 32
 n8n_basic_auth_user: "admin"
 n8n_basic_auth_password: "" # set a strong password
 n8n_basic_auth_active: "true"
-n8n_host: "n8n.szynkowydom.pl"
+n8n_host: "n8n.example.org"
 n8n_protocol: "https"
-n8n_webhook_url: "https://n8n.szynkowydom.pl/"
+n8n_webhook_url: "https://n8n.example.org/"
 n8n_timezone: "Europe/Warsaw"
 n8n_secure_cookie: "true"
 backup_enabled: true
@@ -34,11 +37,27 @@ backup_restic_keep_daily: 14
 backup_restic_keep_weekly: 8
 backup_restic_keep_monthly: 12
 samba_user: "<user>"
-samba_password: "" # set this in all.yml before enabling Samba
+samba_password: "" # initial account creation only, remove after setup
 samba_workgroup: "WORKGROUP"
 samba_server_string: "Homelab NAS"
 samba_shares:
-  - name: "storage"
-    path: "{{ remote_dir }}"
+  - name: storage
+    path: /srv/samba/storage
     read_only: "no"
-    guest_ok: "no"
+    hosts: "127.0.0.1 192.0.2.10"
+  - name: movies
+    path: "{{ remote_dir }}/movies"
+    read_only: "yes"
+  - name: tv
+    path: "{{ remote_dir }}/tv"
+    read_only: "yes"
+  - name: music
+    path: "{{ remote_dir }}/music"
+    read_only: "yes"
+  - name: downloads
+    path: "{{ remote_dir }}/downloads"
+    read_only: "yes"
+  - name: XD
+    path: "{{ remote_dir }}/XD"
+    read_only: "yes"
+immich_db_password: ""

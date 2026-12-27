@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+out=/var/lib/node_exporter/textfile_collector/homelab_containers
+docker ps --format '{{.Names}} {{.State}} {{.Status}}' | awk '
+  NR==FNR {expected[$1]=1; next}
+  $1!="homelab-diun" {
+    delete expected[$1]
+    printf "homelab_container_problem{container=\"%s\"} %d\n",$1,($2!="running" || /unhealthy/)
+  }
+  END {for (name in expected) printf "homelab_container_problem{container=\"%s\"} 1\n",name}
+' /var/lib/homelab/expected-containers - > "$out.tmp"
+echo "homelab_containers_timestamp_seconds $(date +%s)" >> "$out.tmp"
+chmod 644 "$out.tmp"
+mv "$out.tmp" "$out.prom"

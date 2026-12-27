@@ -6,7 +6,7 @@ on target hosts and deploys:
 - media stack (Jellyfin, *arr apps, qBittorrent, Jellyseerr, etc.)
 - infrastructure (reverse proxy, Authentik, observability stack)
 - Immich
-- Our New Home (cotygodniowy agent wyszukiwania nieruchomości)
+- Our New Home (weekly real estate search agent)
 
 ## What gets deployed
 
@@ -22,7 +22,7 @@ on target hosts and deploys:
 - `media/` docker-compose + Ansible tasks for the media stack.
 - `infrastructure/` docker-compose + observability stack.
 - `immich/` docker-compose + Ansible tasks for Immich.
-- `our-new-home/` Ansible tasks pobierające prywatne repo aplikacji z GitHuba.
+- `our-new-home/` Ansible tasks that clone the private application repository.
 - `workers/` docker-compose for worker observability.
 - `run.sh` one-shot runner for the main playbooks.
 
@@ -32,7 +32,7 @@ on target hosts and deploys:
 ```
 cp ansible/group_vars/all.example ansible/group_vars/all.yml
 ```
-2) Update inventory in `ansible/inventory.ini`.
+2) Copy `ansible/inventory.example.ini` to `ansible/inventory.ini` and set your hosts.
 3) Run the playbooks:
 ```
 ./run.sh
@@ -40,9 +40,9 @@ cp ansible/group_vars/all.example ansible/group_vars/all.yml
 
 Requires Ansible and SSH access to the hosts listed in the inventory.
 
-Tylko agent nieruchomości można wdrożyć poleceniem `./deploy-our-new-home.sh`.
-Kod jest klonowany z `git@github.com:zawiszaty/our-new-home.git` przez osobny deploy key.
-Plik `.env` jest generowany na serwerze z sekretów `our_new_home_*` w Ansible Vault.
+Deploy the real estate agent separately with `./deploy-our-new-home.sh`.
+Set `our_new_home_repo` to the private repository URL and configure a dedicated deploy key.
+Ansible renders the remote `.env` from the `our_new_home_*` secrets in Vault.
 
 ## Configuration notes
 
@@ -59,7 +59,7 @@ Plik `.env` jest generowany na serwerze z sekretów `our_new_home_*` w Ansible V
 
 1) In `ansible/group_vars/all.yml`, set:
 - `samba_user`
-- `samba_password`
+- `samba_password` (initial setup only)
 - `samba_shares` (paths to export over SMB)
 2) Run `./run.sh` to apply playbooks including Samba setup.
 

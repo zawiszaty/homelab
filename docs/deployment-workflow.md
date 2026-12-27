@@ -8,7 +8,7 @@
 1. Create variables file:
    - `cp ansible/group_vars/all.example ansible/group_vars/all.yml`
 2. Fill required values in `ansible/group_vars/all.yml`.
-3. Update host groups in `ansible/inventory.ini`.
+3. Copy `ansible/inventory.example.ini` to `ansible/inventory.ini`.
 4. Run deployment:
    - `./run.sh`
 

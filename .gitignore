@@ -1,3 +1,6 @@
 ansible/group_vars/all.yml
 .env
 .codex
+ansible/inventory.ini
+__pycache__/
+*.pyc

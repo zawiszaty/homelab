@@ -20,7 +20,7 @@
     - name: Show deploy key when GitHub access is not configured yet
       debug:
         msg: >-
-          Add this public key as a read-only deploy key to zawiszaty/our-new-home:
+          Add this public key as a read-only deploy key to the private application repository:
           {{ our_new_home_deploy_key.public_key }}
       when: our_new_home_register_deploy_key | default(false) | bool
 

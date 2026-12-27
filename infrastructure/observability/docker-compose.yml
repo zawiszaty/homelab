@@ -1,40 +1,58 @@
 networks:
+  log_api:
+    internal: true
   observability:
 
 volumes:
   grafana_data:
   loki_data:
+  promtail_positions:
 
 services:
   loki:
     image: grafana/loki:3.7.11
+    restart: unless-stopped
     command: -config.file=/etc/loki/loki-config.yml
     volumes:
       - ./loki/loki-config.yml:/etc/loki/loki-config.yml:ro
       - ./loki_data:/loki
-    ports:
-      - "3100:3100"
     networks: [observability]
+
+  log-api:
+    image: nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    restart: unless-stopped
+    user: "101:101"
+    group_add: ["${DOCKER_SOCKET_GID:?Docker socket group required}"]
+    entrypoint: [nginx, -g, "daemon off;"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./promtail/docker-api.conf:/etc/nginx/nginx.conf:ro
+    networks: [log_api]
 
   promtail:
     image: grafana/promtail:3.6.8
+    restart: unless-stopped
     command: -config.file=/etc/promtail/promtail-config.yml
     volumes:
-      - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
-    networks: [observability]
+      - promtail_positions:/positions
+    depends_on: [log-api]
+    networks: [observability, log_api]
 
   prometheus:
     image: prom/prometheus:v3.17.0
+    restart: unless-stopped
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-    ports:
-      - "9090:9090"
     networks: [observability]
 
   node-exporter:
     image: prom/node-exporter:v1.13.1
+    restart: unless-stopped
     pid: host
     volumes:
       - /proc:/host/proc:ro
@@ -46,12 +64,11 @@ services:
       - --path.sysfs=/host/sys
       - --path.rootfs=/rootfs
       - --collector.textfile.directory=/textfile_collector
-    ports:
-      - "9100:9100"
     networks: [observability]
 
   grafana:
     image: grafana/grafana:13.4.0
+    restart: unless-stopped
     env_file:
       - .env
     environment:
@@ -61,13 +78,13 @@ services:
       GF_AUTH_GENERIC_OAUTH_CLIENT_ID: "${GF_AUTH_GENERIC_OAUTH_CLIENT_ID:?oauth client id required}"
       GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: "${GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET:?oauth client secret required}"
       GF_AUTH_GENERIC_OAUTH_SCOPES: "openid profile email"
-      GF_AUTH_GENERIC_OAUTH_AUTH_URL: "https://auth.szynkowydom.pl/application/o/authorize/"
-      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: "https://auth.szynkowydom.pl/application/o/token/"
-      GF_AUTH_GENERIC_OAUTH_API_URL: "https://auth.szynkowydom.pl/application/o/userinfo/"
-      GF_AUTH_SIGNOUT_REDIRECT_URL: "https://auth.szynkowydom.pl/application/o/grafana/end-session/"
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: "https://auth.${HOMELAB_DOMAIN:?Set the service domain}/application/o/authorize/"
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: "https://auth.${HOMELAB_DOMAIN:?Set the service domain}/application/o/token/"
+      GF_AUTH_GENERIC_OAUTH_API_URL: "https://auth.${HOMELAB_DOMAIN:?Set the service domain}/application/o/userinfo/"
+      GF_AUTH_SIGNOUT_REDIRECT_URL: "https://auth.${HOMELAB_DOMAIN:?Set the service domain}/application/o/grafana/end-session/"
       GF_AUTH_GENERIC_OAUTH_AUTO_LOGIN: "false"
       GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: "contains(groups[*], 'Grafana Admins') && 'Admin' || contains(groups[*], 'Grafana Editors') && 'Editor' || 'Viewer'"
-      GF_SERVER_ROOT_URL: "https://grafana.szynkowydom.pl"
+      GF_SERVER_ROOT_URL: "https://grafana.${HOMELAB_DOMAIN:?Set the service domain}"
     volumes:
       - ./grafana_data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro

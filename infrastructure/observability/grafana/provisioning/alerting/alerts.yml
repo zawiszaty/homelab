@@ -29,7 +29,7 @@ groups:
                 type: prometheus
                 uid: PBFA97CFB590B2093
               editorMode: code
-              expr: up == 0
+              expr: up == bool 0
               instant: true
               intervalMs: 1000
               maxDataPoints: 43200
@@ -267,7 +267,7 @@ groups:
                 type: prometheus
                 uid: PBFA97CFB590B2093
               editorMode: code
-              expr: homelab_backup_status != 1
+              expr: homelab_backup_status != bool 1
               instant: true
               intervalMs: 1000
               maxDataPoints: 43200

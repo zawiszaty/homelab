@@ -122,6 +122,7 @@ services:
     restart: unless-stopped
 
   jellyseerr:
+      restart: unless-stopped
       image: fallenbagel/jellyseerr:2.7.3
       container_name: jellyseerr
       environment:

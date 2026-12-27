@@ -4,15 +4,18 @@ networks:
 services:
   node-exporter:
     image: prom/node-exporter:v1.13.1
+    restart: unless-stopped
     pid: host
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /:/rootfs:ro
+      - /var/lib/node_exporter/textfile_collector:/textfile_collector:ro
     command:
       - --path.procfs=/host/proc
       - --path.sysfs=/host/sys
       - --path.rootfs=/rootfs
+      - --collector.textfile.directory=/textfile_collector
     ports:
       - "9100:9100"
     networks: [observability]

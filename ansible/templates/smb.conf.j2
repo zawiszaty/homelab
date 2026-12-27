@@ -1,8 +1,9 @@
 [global]
+   server min protocol = SMB2_02
    workgroup = {{ samba_workgroup | default('WORKGROUP') }}
    server string = {{ samba_server_string | default('Homelab NAS') }}
    server role = standalone server
-   map to guest = Bad User
+   map to guest = Never
    obey pam restrictions = yes
    unix password sync = yes
    passwd program = /usr/bin/passwd %u
@@ -11,11 +12,17 @@
 {% for share in samba_shares | default([]) %}
 [{{ share.name }}]
    path = {{ share.path }}
+   follow symlinks = no
+   veto files = /.env/
+{% if share.hosts is defined %}
+   hosts allow = {{ share.hosts }}
+   hosts deny = ALL
+{% endif %}
    browseable = {{ share.browseable | default('yes') }}
    read only = {{ share.read_only | default('no') }}
    guest ok = {{ share.guest_ok | default('no') }}
-   create mask = {{ share.create_mask | default('0664') }}
-   directory mask = {{ share.directory_mask | default('0775') }}
+   create mask = {{ share.create_mask | default('0600') }}
+   directory mask = {{ share.directory_mask | default('0700') }}
 {% if share.valid_users is defined %}
    valid users = {{ share.valid_users }}
 {% else %}

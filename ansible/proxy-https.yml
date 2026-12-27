@@ -1,0 +1,22 @@
+- name: Require HTTPS on Nginx Proxy Manager proxy hosts
+  hosts: nas
+  become: true
+  vars:
+    custom_dir: "{{ remote_dir }}/infrastructure/infrastructure/nginx_proxydata/data/nginx/custom"
+  tasks:
+    - file:
+        path: "{{ custom_dir }}"
+        state: directory
+        mode: '0755'
+    - copy:
+        src: ../infrastructure/server_proxy.conf
+        dest: "{{ custom_dir }}/server_proxy.conf"
+        mode: '0644'
+        backup: true
+      register: policy
+    - name: Validate Nginx before reload
+      command: docker exec infrastructure-nginx_proxy-1 nginx -t
+      changed_when: false
+    - name: Reload proxy rules
+      command: docker exec infrastructure-nginx_proxy-1 nginx -s reload
+      when: policy.changed

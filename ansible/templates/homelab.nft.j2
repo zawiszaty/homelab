@@ -1,0 +1,32 @@
+{% set lan = ansible_facts.default_ipv4 %}
+table inet homelab
+flush table inet homelab
+table inet homelab {
+  chain trusted_only {
+    ip saddr { {{ lan.network }}/{{ lan.prefix }}{% if homelab_vpn_network | default('') %}, {{ homelab_vpn_network }}{% endif %} } return
+    drop
+  }
+
+  chain input {
+    type filter hook input priority -5; policy accept;
+    ct state established,related return
+    iifname != "{{ lan.interface }}" return
+{% if inventory_hostname in groups['workers'] %}
+    tcp dport { 21, 22, 3000, 9100, 25565, 25567 } jump trusted_only
+{% else %}
+    tcp dport { 22, 139, 445 } jump trusted_only
+    udp dport { 137, 138, 1900, 7359 } jump trusted_only
+{% endif %}
+  }
+
+  chain forward {
+    type filter hook forward priority -5; policy accept;
+{% if inventory_hostname in groups['workers'] %}
+    ct direction original ct status dnat meta l4proto tcp ct original proto-dst 9100 ip saddr {{ hostvars['nas'].ansible_host }} accept
+    ct direction original ct status dnat meta l4proto tcp ct original proto-dst 9100 drop
+{% else %}
+    iifname "{{ lan.interface }}" ct direction original ct status dnat meta l4proto tcp ct original proto-dst { 81, 389, 636, 2283, 3000, 5055, 5678, 6767, 7878, 8080, 8081, 8096, 8097, 8191, 8686, 8920, 8989, 9000, 9443, 9696, 20080 } jump trusted_only
+    iifname "{{ lan.interface }}" ct direction original ct status dnat meta l4proto udp ct original proto-dst { 1900, 7359 } jump trusted_only
+{% endif %}
+  }
+}

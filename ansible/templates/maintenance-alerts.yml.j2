@@ -1,0 +1,59 @@
+{% set checks = [
+ ('apt-stale','APT package lists are stale','time() - homelab_apt_refresh_timestamp_seconds > bool 172800','10m','critical'),
+ ('apt-run','Automatic updates have not run','time() - homelab_apt_install_timestamp_seconds > bool 172800','10m','critical'),
+ ('apt-error','APT service failed','homelab_apt_failed','10m','critical'),
+ ('patches','Security updates pending','homelab_security_pending > bool 0','24h','warning'),
+ ('restart','System reboot required','homelab_reboot_required','30m','warning'),
+ ('smart','SMART check failed or data unavailable','homelab_smart_ok != bool 1','5m','critical'),
+ ('md','RAID degraded or unavailable','homelab_raid_degraded != bool 0','2m','critical'),
+ ('cert','Certificate expires in under 21 days','homelab_cert_expiry_timestamp_seconds - time() < bool 1814400','10m','warning'),
+ ('cert-missing','Proxy configuration missing','homelab_proxy_hosts == bool 0','5m','critical'),
+ ('diun','Docker image check overdue','time() - homelab_diun_timestamp_seconds > bool 172800','15m','warning'),
+ ('collector','Maintenance metrics are stale','(time() - homelab_health_timestamp_seconds > bool 7200) or (up unless on(instance) homelab_health_timestamp_seconds)','10m','critical'),
+ ('restore','Database restore test overdue','time() - homelab_restore_timestamp_seconds > bool 2851200','1h','warning'),
+ ('tasks','Maintenance job failed','homelab_job_failed','5m','warning'),
+ ('weekly','Weekly report delivery overdue','(time() - homelab_weekly_timestamp_seconds > bool 691200) * (homelab_weekly_timestamp_seconds > bool 0)','10m','warning'),
+ ('containers','Container unhealthy or missing','homelab_container_problem','5m','critical'),
+ ('container-check','Container monitoring is stale','(time() - homelab_containers_timestamp_seconds > bool 300) or (up unless on(instance) homelab_containers_timestamp_seconds)','5m','warning')
+] %}
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: homelab-maintenance
+    folder: Provisioned
+    interval: 1m
+    rules:
+{% for uid,title,expr,delay,severity in checks %}
+      - uid: homelab-maint-{{ uid }}
+        title: "{{ title }}"
+        condition: B
+        noDataState: NoData
+        execErrState: Error
+        for: {{ delay }}
+        labels: {severity: {{ severity }}, service: maintenance}
+        annotations:
+          summary: "{{ title }}"
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: PBFA97CFB590B2093
+            model:
+              datasource: {type: prometheus, uid: PBFA97CFB590B2093}
+              expr: '{{ expr }}'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: {from: 0, to: 0}
+            datasourceUid: "__expr__"
+            model:
+              datasource: {type: "__expr__", uid: "__expr__"}
+              expression: A
+              refId: B
+              type: threshold
+              conditions:
+                - evaluator: {params: [0], type: gt}
+                  operator: {type: and}
+                  query: {params: [A]}
+                  reducer: {params: [], type: last}
+                  type: query
+{% endfor %}

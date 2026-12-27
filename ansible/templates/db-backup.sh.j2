@@ -14,6 +14,7 @@ STATUS=0
 INFRA_OUT_DIR="${BACKUP_ROOT}/postgres/infrastructure"
 IMMICH_OUT_DIR="${BACKUP_ROOT}/postgres/immich"
 
+umask 077
 mkdir -p "${INFRA_OUT_DIR}" "${IMMICH_OUT_DIR}" "${TEXTFILE_DIR}"
 
 if [ -f "${METRICS_FILE}" ]; then
@@ -28,6 +29,7 @@ homelab_backup_last_run_timestamp_seconds ${now_ts}
 homelab_backup_last_success_timestamp_seconds ${LAST_SUCCESS_TS}
 homelab_backup_status ${STATUS}
 EOF
+  chmod 0644 "${METRICS_FILE}.tmp"
   mv "${METRICS_FILE}.tmp" "${METRICS_FILE}"
 }
 
@@ -35,23 +37,29 @@ trap write_metrics EXIT
 
 (
   cd "${INFRA_DIR}"
-  set -a
-  source .env
-  set +a
-
-  docker compose exec -T -e PGPASSWORD="${PG_PASS}" postgresql \
-    pg_dump -U "${PG_USER:-authentik}" -d "${PG_DB:-authentik}" -Fc
+  docker compose exec -T postgresql sh -ec '
+    export PGPASSWORD="$POSTGRES_PASSWORD"
+    exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc
+  '
 ) > "${INFRA_OUT_DIR}/authentik-${TIMESTAMP}.dump"
 
 (
   cd "${IMMICH_DIR}"
-  set -a
-  source .env
-  set +a
-
-  docker compose exec -T -e PGPASSWORD="${DB_PASSWORD}" database \
-    pg_dump -U "${DB_USERNAME}" -d "${DB_DATABASE_NAME}" -Fc
+  docker compose exec -T database sh -ec '
+    export PGPASSWORD="$POSTGRES_PASSWORD"
+    exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc
+  '
 ) > "${IMMICH_OUT_DIR}/immich-${TIMESTAMP}.dump"
+
+NEXTCLOUD_DIR="${BACKUP_ROOT}/mariadb/nextcloud"
+mkdir -p "$NEXTCLOUD_DIR"
+dump="$NEXTCLOUD_DIR/nextcloud-$TIMESTAMP.sql.gz"
+docker exec nextcloud-db sh -ec '
+  export MYSQL_PWD="$MYSQL_PASSWORD"
+  exec mariadb-dump --single-transaction --quick --skip-lock-tables --no-tablespaces -u "$MYSQL_USER" "$MYSQL_DATABASE"
+' | gzip > "$dump.partial"
+mv "$dump.partial" "$dump"
+find "$NEXTCLOUD_DIR" -type f -name 'nextcloud-*.sql.gz' -mtime +"${RETENTION_DAYS}" -delete
 
 find "${INFRA_OUT_DIR}" -type f -name '*.dump' -mtime +"${RETENTION_DAYS}" -delete
 find "${IMMICH_OUT_DIR}" -type f -name '*.dump' -mtime +"${RETENTION_DAYS}" -delete
@@ -63,6 +71,7 @@ if [ "{{ backup_offsite_enabled | ternary('true', 'false') }}" = "true" ]; then
 
   restic snapshots >/dev/null
   restic backup "${BACKUP_ROOT}/postgres"
+  restic backup "$NEXTCLOUD_DIR"
   restic forget --prune \
     --keep-daily {{ backup_restic_keep_daily }} \
     --keep-weekly {{ backup_restic_keep_weekly }} \

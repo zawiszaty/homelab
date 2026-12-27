@@ -6,7 +6,7 @@
 
 - name: Clone or update Our New Home from GitHub
   git:
-    repo: git@github.com:zawiszaty/our-new-home.git
+    repo: "{{ our_new_home_repo }}"
     dest: "{{ remote_dir }}/our-new-home"
     version: main
     update: true

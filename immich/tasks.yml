@@ -1,9 +1,15 @@
+- name: Require a generated Immich database password
+  assert:
+    that: immich_db_password is defined and immich_db_password is match("^[A-Za-z0-9]{32,}$")
+    quiet: true
+  no_log: true
+
 - name: Ensure media directories exist
   file:
     path: "{{ remote_dir }}/{{ item }}"
     state: directory
-    owner: zawiszaty
-    group: zawiszaty
+    owner: "{{ remote_user }}"
+    group: "{{ remote_user }}"
     mode: "0755"
   loop:
     - immich
@@ -16,11 +22,12 @@
     dest: "{{ remote_dir }}/immich/docker-compose.yml"
     mode: "0755"
 
-- name: Copy .env
-  copy:
-    src: ../immich/.env
+- name: Render Immich environment
+  no_log: true
+  template:
+    src: "{{ playbook_dir }}/templates/immich.env.j2"
     dest: "{{ remote_dir }}/immich/.env"
-    mode: "0755"
+    mode: "0600"
 
 - name: Docker compose up -d
   command: docker compose up -d --force-recreate

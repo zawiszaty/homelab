@@ -1,0 +1,50 @@
+#!/usr/bin/python3
+import json
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+def query(expr):
+    url = 'http://localhost:9090/api/v1/query?' + urllib.parse.urlencode({'query':expr})
+    raw = subprocess.check_output(['docker','exec','observability-prometheus-1','wget','-qO-',url],timeout=15)
+    return json.loads(raw)['data']['result']
+
+def value(expr):
+    result = query(expr)
+    return result[0]['value'][1] if result else 'no data'
+
+lines = ['*Homelab — weekly report*']
+for job, name in [('node-exporter','NAS'),('serwer1','Server 1')]:
+    def metric(key):
+        return value(key+'{job="'+job+'"}')
+    lines.append(f"*{name}*")
+    if metric('up') != '1' or value('time() - homelab_health_timestamp_seconds{job="'+job+'"} < bool 7200') != '1':
+        lines.append('No current data')
+        continue
+    lines.append(f"Pending security updates {metric('homelab_security_pending')} / total updates {metric('homelab_packages_pending')}")
+    lines.append("Reboot required" if metric('homelab_reboot_required') == '1' else "No reboot needed")
+    lines.append("SMART OK" if value('min(homelab_smart_ok{job="'+job+'"})') == '1' else "Check SMART")
+    lines.append("Hours since last APT refresh "+value('floor((time()-homelab_apt_refresh_timestamp_seconds{job="'+job+'"})/3600)'))
+    lines.append("Container issues "+value('sum(homelab_container_problem{job="'+job+'"})'))
+for key,label in [('restore','Last database restore test'), ('diun','Last complete image check')]:
+    lines.append(label+" (days ago) "+value('floor((time()-homelab_'+key+'_timestamp_seconds)/86400)'))
+lines.append("RAID OK" if value('homelab_raid_degraded') == '0' else "Check RAID")
+lines.append("Database backups OK" if value('homelab_backup_status == 1 and (time()-homelab_backup_last_success_timestamp_seconds < 129600)') == '1' else "Check database backups")
+lines.append("Days until the first certificate expires "+value('floor((min(homelab_cert_expiry_timestamp_seconds)-time())/86400)'))
+text = '\n'.join(lines)
+if '--preview' in sys.argv:
+    print(text)
+else:
+    url = Path('/etc/homelab/slack').read_text().strip()
+    if not url.startswith('https://hooks.slack.com/'):
+        raise SystemExit('Invalid Slack endpoint')
+    try:
+        req = urllib.request.Request(url, json.dumps({'text':text}).encode(), {'Content-Type':'application/json'})
+        with urllib.request.urlopen(req,timeout=20) as response:
+            if response.read().strip() != b'ok':
+                raise SystemExit('Slack rejected report')
+    except OSError:
+        raise SystemExit('Weekly report delivery failed')
+    Path('/var/lib/homelab/weekly').touch()
