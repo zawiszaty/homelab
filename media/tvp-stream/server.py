@@ -19,6 +19,10 @@ BASE_URL = os.getenv("TVP_STREAM_BASE_URL", "http://tvp-stream:8080").rstrip("/"
 TVP1_URL = os.getenv("TVP1_URL", "https://vod.tvp.pl/live,1/tvp-1,399697")
 TVP2_URL = os.getenv("TVP2_URL", "https://vod.tvp.pl/live,1/tvp-2,399698")
 IPTV_ORG_URL = os.getenv("IPTV_ORG_URL", "https://iptv-org.github.io/iptv/languages/pol.m3u")
+TVPULS_URL = os.getenv(
+    "TVPULS_URL",
+    "https://edge01.cdn.emitel.pl/bpk-tv/Puls_HD/hbbtv-hls/index.m3u8",
+)
 EPG_URL = os.getenv("EPG_URL", "https://epgshare01.online/epgshare01/epg_ripper_PL1.xml.gz")
 STREAM_QUALITY = os.getenv("STREAM_QUALITY", "best")
 STREAMLINK_BIN = os.getenv("STREAMLINK_BIN", "streamlink")
@@ -83,6 +87,9 @@ def get_iptv_channels() -> dict[str, str]:
         try:
             with urlopen(request, timeout=15) as response:
                 channels = parse_selected_channels(response.read().decode("utf-8"))
+            # The iptv-org TV Puls SD entry can lag behind the live Emitel URL.
+            if "tv-puls" in IPTV_CHANNELS:
+                channels["tv-puls"] = TVPULS_URL
             if channels:
                 _iptv_cache = channels
                 _iptv_cache_time = now
