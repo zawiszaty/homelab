@@ -20,6 +20,14 @@
     - jellyseerr/data
     - jellyseerr/jelly-bridge
 
+- name: Ensure Seerr config is writable by its container user
+  file:
+    path: "{{ remote_dir }}/jellyseerr/data"
+    state: directory
+    owner: "1000"
+    group: "1000"
+    recurse: true
+
 - name: Copy docker-compose.yml
   copy:
     src: ../media/docker-compose.yml

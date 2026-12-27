@@ -6,7 +6,7 @@ This repository automates deployment of a personal homelab using:
 - Docker Compose for service lifecycle.
 
 ## Main stacks
-- `media/`: Jellyfin and companion apps (*arr ecosystem, qBittorrent, Jellyseerr, etc.).
+- `media/`: Jellyfin and companion apps (*arr ecosystem, qBittorrent, Seerr, etc.).
 - `infrastructure/`: reverse proxy, Authentik, and observability components.
 - `immich/`: Immich photo stack.
 - `workers/`: worker-side observability Compose setup.

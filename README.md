@@ -3,7 +3,7 @@
 Ansible + Docker Compose setup for my homelab services. It installs Docker
 on target hosts and deploys:
 
-- media stack (Jellyfin, *arr apps, qBittorrent, Jellyseerr, etc.)
+- media stack (Jellyfin, *arr apps, qBittorrent, Seerr, etc.)
 - infrastructure (reverse proxy, Authentik, observability stack)
 - Immich
 - Our New Home (weekly real estate search agent)
@@ -11,7 +11,7 @@ on target hosts and deploys:
 ## What gets deployed
 
 - Media stack: Jellyfin, Sonarr, Radarr, Prowlarr, qBittorrent, Bazarr,
-  Jellyseerr, plus a flare-bypasser side stack.
+  Seerr, plus a flare-bypasser side stack.
 - Infrastructure stack: reverse proxy, Authentik, n8n, and the observability
   stack (Prometheus, Loki, Grafana, Promtail, node-exporter).
 - Immich: photo management stack.
