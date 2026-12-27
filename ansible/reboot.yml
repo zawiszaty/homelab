@@ -1,0 +1,80 @@
+- name: Guard overnight reboots after Ubuntu updates
+  hosts: nas:workers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Install reboot checks
+      copy:
+        src: files/homelab-reboot
+        dest: /usr/local/bin/homelab-reboot
+        mode: '0750'
+    - copy:
+        content: "{{ grafana_slack_webhook_url }}"
+        dest: /etc/homelab/slack
+        mode: '0600'
+      no_log: true
+    - copy:
+        content: "{{ hostvars['nas'].ansible_host }}"
+        dest: /etc/homelab/nas-address
+        mode: '0644'
+      when: inventory_hostname != 'nas'
+    - name: Prevent unattended-upgrades from bypassing the maintenance window
+      copy:
+        dest: /etc/apt/apt.conf.d/99zz-homelab-reboot
+        mode: '0644'
+        content: |
+          Unattended-Upgrade::Automatic-Reboot "false";
+    - copy:
+        dest: /etc/systemd/system/homelab-reboot.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Check for a required overnight reboot
+          ConditionPathExists=/run/reboot-required
+          [Service]
+          Type=oneshot
+          TimeoutStartSec=4min
+          ExecStart=/usr/local/bin/homelab-reboot plan
+    - copy:
+        dest: /etc/systemd/system/homelab-reboot.timer
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Nightly reboot window
+          [Timer]
+          OnCalendar=*-*-* {{ '04:45' if inventory_hostname == 'nas' else '05:30' }}:00 Europe/Warsaw
+          AccuracySec=5s
+          Persistent=false
+          [Install]
+          WantedBy=timers.target
+      register: timer
+    - copy:
+        dest: /etc/systemd/system/homelab-reboot-check.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Verify services after an automatic reboot
+          After=network-online.target docker.service
+          Wants=network-online.target
+          ConditionPathExists=/var/lib/homelab/reboot-pending
+          StartLimitIntervalSec=3600
+          StartLimitBurst=4
+          [Service]
+          Type=oneshot
+          TimeoutStartSec=18min
+          ExecStart=/usr/local/bin/homelab-reboot verify
+          Restart=on-failure
+          RestartSec=2min
+          [Install]
+          WantedBy=multi-user.target
+    - name: Validate units
+      command: systemd-analyze verify homelab-reboot.service homelab-reboot.timer homelab-reboot-check.service
+      changed_when: false
+    - systemd:
+        name: homelab-reboot-check.service
+        daemon_reload: true
+        enabled: true
+    - systemd:
+        name: homelab-reboot.timer
+        enabled: true
+        state: "{{ 'restarted' if timer.changed else 'started' }}"

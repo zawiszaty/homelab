@@ -143,3 +143,5 @@
       register: existing_rules
     - command: docker restart observability-grafana-1
       when: maintenance_rules.changed or existing_rules.changed
+
+- import_playbook: reboot.yml

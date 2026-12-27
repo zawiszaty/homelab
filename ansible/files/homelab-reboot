@@ -1,0 +1,151 @@
+#!/usr/bin/python3
+import datetime
+import json
+import platform
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+STATE = Path('/var/lib/homelab/reboot-pending')
+BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+REQUIRED = Path('/run/reboot-required')
+NAS = Path('/etc/homelab/nas').exists()
+NAME = platform.node()
+ZONE = ZoneInfo('Europe/Warsaw')
+PROBES = ['8096/health', '2283/api/server/ping', '3000/api/health',
+          '9000/-/health/ready/', '8081/status.php']
+
+def run(*cmd):
+    return subprocess.check_output(cmd, timeout=15, text=True, stderr=subprocess.DEVNULL).strip()
+
+def notify(message):
+    print(message, flush=True)
+    url = Path('/etc/homelab/slack').read_text().strip()
+    if not url.startswith('https://hooks.slack.com/'):
+        raise RuntimeError('Invalid webhook')
+    try:
+        req = urllib.request.Request(url, json.dumps({'text': f'*{NAME}* — {message}'}).encode(),
+                                     {'Content-Type':'application/json'})
+        with urllib.request.urlopen(req,timeout=10) as r:
+            if r.read().strip() != b'ok':
+                raise RuntimeError('Slack rejected notification')
+    except OSError:
+        raise RuntimeError('Slack unavailable') from None
+
+def in_window():
+    now = datetime.datetime.now(ZONE)
+    start = 285 if NAS else 330
+    return start <= now.hour*60 + now.minute < start+5
+
+def busy():
+    for unit in ('apt-daily','apt-daily-upgrade','homelab-restore','homelab-security-now'):
+        if run('systemctl','show',unit,'-p','ActiveState','--value') not in ('inactive','failed'):
+            return unit
+    for line in run('ps','-eo','comm=,args=').splitlines():
+        proc, _, args = line.strip().partition(' ')
+        if proc in ('apt','apt-get','dpkg','restic','pg_dump','mariadb-dump','mysqldump','rclone','borg','rsync','snapd.refresh'):
+            return proc
+        if proc == 'unattended-upgr' and 'unattended-upgrade-shutdown' not in args:
+            return proc
+        if '/usr/local/bin/homelab-db-backup' in args and proc in ('bash','sh','homelab-db-back'):
+            return 'backup'
+    if NAS:
+        metrics = Path('/var/lib/node_exporter/textfile_collector/homelab_backup.prom')
+        data = dict(line.split() for line in metrics.read_text().splitlines() if line.startswith('homelab_backup_'))
+        if data['homelab_backup_status'] != '1' or time.time()-int(data['homelab_backup_last_success_timestamp_seconds']) > 30*3600:
+            return 'last backup failed or is stale'
+        if Path('/sys/block/md0/md/sync_action').read_text().strip() != 'idle':
+            return 'RAID synchronization'
+    return ''
+
+def health():
+    services = ['docker','homelab-firewall'] + (['smbd','mdmonitor'] if NAS else ['openvpnas'])
+    for service in services:
+        if run('systemctl','show',service,'-p','ActiveState','--value') != 'active':
+            return service
+    expected = set(Path('/var/lib/homelab/expected-containers').read_text().split())
+    if not expected:
+        return 'missing container list'
+    for row in run('docker','ps','--format','{{.Names}} {{.Status}}').splitlines():
+        name, status = row.split(' ',1)
+        if status.startswith('Up ') and not any(x in status for x in ('starting','unhealthy','Paused')):
+            expected.discard(name)
+    if expected:
+        return 'containers ' + ', '.join(sorted(expected))
+    if NAS:
+        if Path('/sys/block/md0/md/degraded').read_text().strip() != '0':
+            return 'RAID'
+        for mount in ['/mnt/storage','/srv/samba/storage/ha_backup']:
+            if subprocess.run(['mountpoint','-q',mount]).returncode != 0:
+                return mount
+    host = '127.0.0.1' if NAS else Path('/etc/homelab/nas-address').read_text().strip()
+    for path in PROBES:
+        req = urllib.request.Request(f'http://{host}:{path}',headers={'Host':'localhost'})
+        try:
+            with urllib.request.urlopen(req,timeout=4) as r:
+                body = r.read(4096)
+                if r.status != 200 or (path == '8096/health' and body.strip()!=b'Healthy'):
+                    return 'NAS ' + path
+                if path == '8081/status.php' and json.loads(body)['maintenance']:
+                    return 'Nextcloud maintenance'
+        except (OSError,ValueError,KeyError):
+            return 'NAS ' + path
+    return ''
+
+def check(pre=True):
+    try:
+        return (busy() if pre else '') or health()
+    except Exception as exc:
+        return 'check failed ' + type(exc).__name__
+
+def plan():
+    if not REQUIRED.exists() or STATE.exists() or not in_window():
+        return
+    reason = check()
+    if reason:
+        notify('Reboot deferred until the next window due to ' + reason)
+        return
+    notify('Rebooting after updates in about 60 seconds.')
+    time.sleep(60)
+    if not REQUIRED.exists() or not in_window() or check():
+        notify('Reboot cancelled after the second check.')
+        return
+    STATE.write_text(BOOT)
+    try:
+        run('systemctl','--no-block','reboot')
+    except Exception:
+        STATE.unlink()
+        notify('Failed to schedule reboot.')
+        raise
+
+def verify():
+    if not STATE.exists() or STATE.read_text() == BOOT:
+        return
+    deadline = time.monotonic()+900
+    while True:
+        reason = check(False)
+        if not reason or time.monotonic() >= deadline:
+            break
+        time.sleep(20)
+    if not reason:
+        run('systemctl','--no-block','start','homelab-health.service','homelab-containers.service')
+    text = 'Post-reboot check failed for ' + reason if reason else 'Reboot complete. Services and containers are healthy.'
+    notify(text + ' Kernel ' + platform.release())
+    STATE.unlink()
+    if reason:
+        sys.exit(1)
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['plan']:
+        plan()
+    elif sys.argv[1:] == ['verify']:
+        verify()
+    elif sys.argv[1:] == ['check']:
+        reason = check()
+        print(reason or 'OK')
+        sys.exit(bool(reason))
+    else:
+        sys.exit(2)
