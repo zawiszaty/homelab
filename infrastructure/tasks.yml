@@ -38,6 +38,12 @@
     dest: "{{ infrastructure_dir }}/observability"
     mode: "0755"
 
+- name: Render write-only Minecraft log endpoint
+  template:
+    src: "{{ playbook_dir }}/templates/minecraft-log-ingest.conf.j2"
+    dest: "{{ infrastructure_dir }}/observability/minecraft-log-ingest.conf"
+    mode: "0644"
+
 - name: Render worker monitoring target from inventory
   template:
     src: "{{ playbook_dir }}/../infrastructure/observability/prometheus/prometheus.yml"

@@ -18,6 +18,21 @@ services:
       - ./loki_data:/loki
     networks: [observability]
 
+  minecraft-log-ingest:
+    image: nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    restart: unless-stopped
+    user: "101:101"
+    entrypoint: [nginx, -g, "daemon off;"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./minecraft-log-ingest.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "${NAS_LAN_ADDRESS:?Set NAS LAN address}:3100:8080"
+    networks: [observability]
+
   log-api:
     image: nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     restart: unless-stopped
