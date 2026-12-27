@@ -6,7 +6,7 @@ This repository uses Ansible to configure hosts, install Docker, and deploy serv
 
 | Directory | Services |
 | --- | --- |
-| `media/` | Jellyfin, Seerr, Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr, Autosubsync, Whisper, TVP Stream, and a separate flare-bypasser stack |
+| `media/` | Jellyfin, Seerr, Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr, Autosubsync, Whisper, and a separate flare-bypasser stack |
 | `infrastructure/` | Nginx Proxy Manager, Authentik, n8n, Prometheus, Loki, Grafana, Promtail, and Node Exporter |
 | `immich/` | Photo and video management |
 | `our-new-home/` | A weekly real estate search agent deployed from a private repository |

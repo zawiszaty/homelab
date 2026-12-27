@@ -25,7 +25,7 @@ table inet homelab {
     ct direction original ct status dnat meta l4proto tcp ct original proto-dst 9100 ip saddr {{ hostvars['nas'].ansible_host }} accept
     ct direction original ct status dnat meta l4proto tcp ct original proto-dst 9100 drop
 {% else %}
-    iifname "{{ lan.interface }}" ct direction original ct status dnat meta l4proto tcp ct original proto-dst { 81, 389, 636, 2283, 3000, 5055, 5678, 6767, 7878, 8080, 8081, 8096, 8097, 8191, 8686, 8920, 8989, 9000, 9443, 9696, 20080 } jump trusted_only
+    iifname "{{ lan.interface }}" ct direction original ct status dnat meta l4proto tcp ct original proto-dst { 81, 389, 636, 2283, 3000, 5055, 5678, 6767, 7878, 8080, 8081, 8096, 8191, 8686, 8920, 8989, 9000, 9443, 9696, 20080 } jump trusted_only
     iifname "{{ lan.interface }}" ct direction original ct status dnat meta l4proto udp ct original proto-dst { 1900, 7359 } jump trusted_only
 {% endif %}
   }
