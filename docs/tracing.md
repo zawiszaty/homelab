@@ -116,3 +116,41 @@ when retiring the worker permanently.
 After disabling reconciliation, remove the Nextcloud drop-in at
 `/etc/apache2/conf-enabled/homelab-trace.conf` inside the container
 and run `apachectl -k graceful` to stop the additional access log.
+
+## Application request logs
+
+Run `ansible/request-logs.yml` after deploying the stacks. It builds an
+ASP.NET listener using a pinned SDK image, then installs one application
+at a time. To limit the rollout, pass a JSON list of Compose service names
+as the `request_log_services` extra variable. Each changed service restarts.
+The application containers mount a single immutable file read-only. The
+generated `docker-compose.override.yml` files are local to the three projects.
+Use normal Compose file discovery so these overrides remain active.
+
+- Immich, n8n and Seerr subscribe to Node's HTTP response diagnostics.
+- Jellyfin, Sonarr, Radarr, Lidarr and Prowlarr subscribe to ASP.NET request
+  lifecycle events. The assembly targets .NET 6 for compatibility with Sonarr.
+- Bazarr uses the Flask request completion signal.
+- qBittorrent uses the proxy access log when accessed via OpenResty.
+  Database traffic is represented by client spans in Tempo.
+
+The listeners emit a separate `request_complete` line carrying a trace ID
+and HTTP status. They use the incoming W3C trace context. They do not
+rewrite existing log lines or add identifiers to background jobs. Requests
+that bypass the proxy and have no trace context produce no extra entry.
+Trace IDs are correlation keys only. Direct clients can supply their own.
+
+Find the application record in Loki with a query such as
+`{container="immich_server"} |= "request_complete trace_id="`.
+A trace link resolves only when the corresponding trace was retained.
+The rollout's direct health probes use synthetic identifiers and can run
+before Beyla has reattached.
+
+The installer checks readiness before replacing a container, then verifies
+a fresh ID, the status code and NUL-free recent logs. If validation fails,
+it restores the previous override and recreates the affected service.
+Other successful services keep their configuration. An unmanaged override
+or conflicting runtime option stops the rollout before deployment. For
+manual removal, delete only the service's entry from the managed override,
+run `docker compose up -d --no-deps SERVICE` in that project and run
+`systemctl start homelab-tracing.service`.

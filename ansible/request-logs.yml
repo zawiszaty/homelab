@@ -1,0 +1,60 @@
+- name: Deploy per-request application logging
+  hosts: nas
+  become: true
+  gather_facts: false
+  vars:
+    destination: "{{ remote_dir }}/request-logs"
+  tasks:
+    - name: Create the logging directory
+      tags: always
+      file:
+        path: "{{ destination }}"
+        state: directory
+        mode: '0755'
+    - name: Install request logging sources
+      tags: always
+      copy:
+        src: "../infrastructure/request-logs/{{ item }}"
+        dest: "{{ destination }}/{{ item }}"
+        mode: '0644'
+      loop:
+        - RequestLog.csproj
+        - StartupHook.cs
+        - request.cjs
+        - sitecustomize.py
+        - deploy.py
+    - name: Build the ASP.NET listener for the oldest runtime in the stack
+      command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --cap-drop=ALL
+          - --security-opt=no-new-privileges
+          - -e
+          - DOTNET_CLI_TELEMETRY_OPTOUT=1
+          - -v
+          - "{{ destination }}:/src"
+          - -w
+          - /src
+          - mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60
+          - dotnet
+          - build
+          - -c
+          - Release
+          - -o
+          - /src/build
+      tags: build
+    - name: Roll out request logging
+      block:
+        - name: Apply logging one application at a time with readiness and rollback checks
+          command:
+            argv: "{{ ['python3', destination ~ '/deploy.py'] + (request_log_services | default([])) }}"
+          register: rollout
+        - debug:
+            var: rollout.stdout_lines
+      always:
+        - name: Reattach the sensors to replaced application containers
+          systemd:
+            name: homelab-tracing.service
+            state: started
