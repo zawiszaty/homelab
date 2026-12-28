@@ -24,10 +24,14 @@ x-beyla: &beyla
   profiles: [tracing]
   restart: unless-stopped
   mem_limit: 384m
-  cpus: 0.35
+  cpus: 0.75
   cap_drop: [ALL]
-  cap_add: [BPF, PERFMON, SYS_PTRACE, DAC_READ_SEARCH, CHECKPOINT_RESTORE, NET_RAW]
-  security_opt: ["no-new-privileges:true"]
+  cap_add: [SYS_ADMIN, BPF, PERFMON, SYS_PTRACE, DAC_READ_SEARCH, CHECKPOINT_RESTORE, NET_RAW]
+  read_only: true
+  tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev"]
+  security_opt:
+    - no-new-privileges:true
+    - seccomp=./tracing/beyla-seccomp.json
   depends_on: [alloy]
   networks: [tracing]
 
