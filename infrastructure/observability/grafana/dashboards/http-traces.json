@@ -1,0 +1,96 @@
+{
+  "uid": "homelab-traces",
+  "title": "HTTP traces",
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Proxy and Immich in the same trace",
+      "type": "table",
+      "datasource": {
+        "type": "tempo",
+        "uid": "homelab-tempo"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "homelab-tempo"
+          },
+          "queryType": "traceql",
+          "query": "{resource.service.name = \"reverse-proxy\"} && {resource.service.name = \"immich\"}",
+          "limit": 30,
+          "tableType": "traces"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "HTTP errors",
+      "type": "table",
+      "datasource": {
+        "type": "tempo",
+        "uid": "homelab-tempo"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "homelab-tempo"
+          },
+          "queryType": "traceql",
+          "query": "{span.http.response.status_code >= 400}",
+          "limit": 30,
+          "tableType": "traces"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Slow requests",
+      "type": "table",
+      "datasource": {
+        "type": "tempo",
+        "uid": "homelab-tempo"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "homelab-tempo"
+          },
+          "queryType": "traceql",
+          "query": "{duration > 500ms}",
+          "limit": 30,
+          "tableType": "traces"
+        }
+      ]
+    }
+  ]
+}

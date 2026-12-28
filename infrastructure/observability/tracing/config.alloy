@@ -24,6 +24,13 @@ otelcol.processor.transform "sanitize" {
     ]
   }
   output {
+    traces = [otelcol.processor.probabilistic_sampler.local.input]
+  }
+}
+
+otelcol.processor.probabilistic_sampler "local" {
+  sampling_percentage = 10
+  output {
     traces = [otelcol.processor.batch.local.input]
   }
 }

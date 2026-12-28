@@ -11,7 +11,43 @@ volumes:
   loki_data:
   promtail_positions:
 
+x-beyla-env: &beyla-env
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://alloy:4318/v1/traces
+  OTEL_EXPORTER_OTLP_TRACES_PROTOCOL: http/protobuf
+  BEYLA_NODEJS_ENABLED: "false"
+  BEYLA_JAVAAGENT_ENABLED: "false"
+  BEYLA_BPF_TRACK_REQUEST_HEADERS: "true"
+  BEYLA_BPF_CONTEXT_PROPAGATION: "disabled"
+
+x-beyla: &beyla
+  image: grafana/beyla:3.46.0@sha256:59db110eff6293c87382f6e80d74ccfc3040de79fe33a273634745c320d6a1d4
+  profiles: [tracing]
+  restart: unless-stopped
+  mem_limit: 512m
+  cpus: 0.5
+  cap_drop: [ALL]
+  cap_add: [BPF, PERFMON, SYS_PTRACE, DAC_READ_SEARCH, CHECKPOINT_RESTORE, NET_RAW]
+  security_opt: ["no-new-privileges:true"]
+  depends_on: [alloy]
+  networks: [tracing]
+
 services:
+  beyla-immich:
+    <<: *beyla
+    pid: container:immich_server
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "2283"
+      OTEL_SERVICE_NAME: immich
+
+  beyla-proxy:
+    <<: *beyla
+    pid: container:infrastructure-nginx_proxy-1
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "443"
+      OTEL_SERVICE_NAME: reverse-proxy
+
   loki:
     image: grafana/loki:3.7.11
     restart: unless-stopped
