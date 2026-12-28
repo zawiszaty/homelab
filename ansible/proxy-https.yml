@@ -8,6 +8,14 @@
         path: "{{ custom_dir }}"
         state: directory
         mode: '0755'
+    - name: Define the sanitized access log format before loading proxy hosts
+      blockinfile:
+        path: "{{ custom_dir }}/http_top.conf"
+        create: true
+        mode: '0644'
+        marker: "# {mark} HOMELAB TRACE FORMAT"
+        block: "{{ lookup('file', playbook_dir ~ '/../infrastructure/http_top.conf') }}"
+      register: trace_format
     - copy:
         src: ../infrastructure/server_proxy.conf
         dest: "{{ custom_dir }}/server_proxy.conf"
@@ -19,4 +27,4 @@
       changed_when: false
     - name: Reload proxy rules
       command: docker exec infrastructure-nginx_proxy-1 nginx -s reload
-      when: policy.changed
+      when: policy.changed or trace_format.changed

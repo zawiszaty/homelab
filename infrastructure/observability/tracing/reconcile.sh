@@ -32,3 +32,17 @@ if [[ -d "$metrics" ]]; then
     printf 'homelab_tempo_storage_bytes %s\n' "$bytes" > "$metrics/tempo.prom.tmp"
     mv "$metrics/tempo.prom.tmp" "$metrics/tempo.prom"
 fi
+
+# Nextcloud is deployed separately. Restore the Apache drop-in on replacement.
+if namespace nextcloud-app >/dev/null; then
+    docker exec -i nextcloud-app sh -ec '
+        config=/etc/apache2/conf-enabled/homelab-trace.conf
+        candidate=$(mktemp)
+        trap "rm -f $candidate" EXIT
+        cat > "$candidate"
+        if cmp -s "$config" "$candidate"; then exit 0; fi
+        apachectl -t -c "Include $candidate"
+        install -m 0644 "$candidate" "$config"
+        apachectl -k graceful
+    ' < tracing/nextcloud.conf
+fi

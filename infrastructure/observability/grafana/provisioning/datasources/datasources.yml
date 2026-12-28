@@ -16,6 +16,10 @@ datasources:
     jsonData:
       derivedFields:
         - name: TraceID
-          matcherRegex: 'tid=([0-9a-f]{32})'
+          matcherRegex: '(?:tid=|trace_id[":=\s]+|traceID=)([0-9a-f]{32})'
           datasourceUid: homelab-tempo
           url: '$${__value.raw}'
+        - name: Authentik request
+          matcherRegex: '"auth_request":"([0-9a-f]{32})"'
+          datasourceUid: P8E80F9AEF21F6940
+          url: '{container="infrastructure-server-1"} |= "$${__value.raw}"'

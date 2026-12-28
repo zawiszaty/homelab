@@ -14,10 +14,23 @@ Use TraceQL to find requests observed on both sides of the proxy.
 {resource.service.name = "reverse-proxy"} && {resource.service.name = "immich"}
 ```
 
-Open a span's logs to find the corresponding sanitized span summaries in
-Loki. The TraceID link returns to Tempo. These summaries have a `tid`
-field. Existing application logs without trace IDs remain searchable by
-container and time. Allow up to a minute for sampling and indexing.
+Open a span's logs to find the matching Nginx access record, application
+entries containing the trace ID and sanitized span summaries in Loki.
+The TraceID link returns to Tempo for retained traces. Allow up to a
+minute for sampling and indexing. Requests sampled out of Tempo still
+have access logs.
+
+- OpenResty emits a separate JSON access log to stdout, without paths,
+  query strings, cookies, client IPs or upstream addresses.
+- For Authentik, follow **Authentik request** from the proxy record to
+  the application's own request ID. Only a 32-character hexadecimal
+  response ID is recorded.
+- The reconciliation service installs an Apache GlobalLog drop-in in
+  the Nextcloud container and gracefully reloads Apache after validation.
+  It records the incoming trace ID, method, status and elapsed time.
+- Other applications may omit trace IDs. Their untagged messages remain
+  searchable by container and time. Keep Beyla log injection disabled.
+  Testing showed that rewriting stdout can produce NUL-filled records.
 
 ## Data flow and limits
 
@@ -74,12 +87,15 @@ missing or stale sensors for running targets. It also updates the Tempo
 volume metric. To apply changed sensor configuration, explicitly recreate
 the affected sensor with the tracing profile enabled.
 
-Beyla uses elevated eBPF and process capabilities within the selected
-PID namespace. It has no Docker socket or host PID namespace. Network
-namespace iterator errors at startup can limit discovery of existing
-connections. Check fresh requests and span counts before diagnosing
-a missing service. The sensors use private maps without profile correlation.
-Do not enable privileged mode to silence these messages.
+Beyla uses CAP_SYS_ADMIN to inspect connections that predate sensor
+startup. This is a powerful capability even with syscall filtering.
+Each sensor has a read-only root filesystem and shares only the target
+PID namespace. It has no Docker socket or host PID namespace. The
+seccomp allowlist limits setns to CLONE_NEWNET, blocks namespace
+creation and excludes mount, unshare and ptrace. Validate the profile
+on one sensor before upgrading Beyla. Check for iterator errors and
+test a keep-alive connection across a sensor restart. Private BPF maps
+do not support profile correlation.
 
 ## Pause collection
 
@@ -91,8 +107,12 @@ systemctl disable --now homelab-tracing.timer
 docker compose --profile tracing stop $(docker compose --profile tracing config --services | grep '^beyla-')
 ```
 
-To stop proxy export, remove the tracing Lua blocks while retaining
+To stop proxy export, remove the tracing Lua blocks and extra access log while retaining
 the HTTPS redirect, validate Nginx and reload it. To stop worker export,
 remove the Grafana tracing drop-in, reload systemd, restart worker Grafana
 and disable the trace-forward socket. Revoke the dedicated authorized key
 when retiring the worker permanently.
+
+After disabling reconciliation, remove the Nextcloud drop-in at
+`/etc/apache2/conf-enabled/homelab-trace.conf` inside the container
+and run `apachectl -k graceful` to stop the additional access log.
