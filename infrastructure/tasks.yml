@@ -32,6 +32,14 @@
   args:
     chdir: "{{ infrastructure_dir }}"
 
+- name: Create private socket directory for proxy telemetry
+  file:
+    path: "{{ infrastructure_dir }}/infrastructure/nginx_proxydata/data/trace"
+    state: directory
+    owner: "101"
+    group: "101"
+    mode: "0700"
+
 - name: Copy whole observability directory
   copy:
     src: "{{ playbook_dir }}/../infrastructure/observability/"

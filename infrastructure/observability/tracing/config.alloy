@@ -19,17 +19,42 @@ otelcol.processor.transform "sanitize" {
     statements = [
       `keep_keys(attributes, ["http.request.method", "http.response.status_code", "db.system.name", "rpc.system"])`,
       `set(name, "request")`,
+      `set(name, attributes["db.system.name"]) where attributes["db.system.name"] != nil`,
       `set(name, attributes["http.request.method"]) where attributes["http.request.method"] != nil`,
+      `set(status.code, STATUS_CODE_ERROR) where attributes["http.response.status_code"] != nil and attributes["http.response.status_code"] >= 400`,
       `set(status.message, "")`,
     ]
   }
   output {
-    traces = [otelcol.processor.probabilistic_sampler.local.input]
+    traces = [otelcol.processor.tail_sampling.local.input, otelcol.connector.spanmetrics.local.input, otelcol.connector.servicegraph.local.input]
   }
 }
 
-otelcol.processor.probabilistic_sampler "local" {
-  sampling_percentage = 10
+otelcol.processor.tail_sampling "local" {
+  decision_wait = "20s"
+  num_traces = 5000
+  expected_new_traces_per_sec = 50
+  policy {
+    name = "errors"
+    type = "status_code"
+    status_code {
+      status_codes = ["ERROR"]
+    }
+  }
+  policy {
+    name = "slow"
+    type = "latency"
+    latency {
+      threshold_ms = 500
+    }
+  }
+  policy {
+    name = "baseline"
+    type = "probabilistic"
+    probabilistic {
+      sampling_percentage = 10
+    }
+  }
   output {
     traces = [otelcol.processor.batch.local.input]
   }
@@ -39,7 +64,7 @@ otelcol.processor.batch "local" {
   timeout = "2s"
   send_batch_size = 512
   output {
-    traces = [otelcol.exporter.otlp.tempo.input]
+    traces = [otelcol.exporter.otlp.tempo.input, otelcol.connector.spanlogs.local.input]
   }
 }
 
@@ -49,5 +74,93 @@ otelcol.exporter.otlp "tempo" {
     tls {
       insecure = true
     }
+  }
+}
+
+otelcol.connector.spanmetrics "local" {
+  metrics_flush_interval = "15s"
+  histogram {
+    unit = "s"
+    explicit {
+      buckets = ["5ms", "10ms", "25ms", "50ms", "100ms", "250ms", "500ms", "1s", "2s", "5s", "10s"]
+    }
+  }
+  output {
+    metrics = [otelcol.exporter.prometheus.local.input]
+  }
+}
+
+otelcol.connector.servicegraph "local" {
+  database_name_attributes = ["db.system.name"]
+  virtual_node_peer_attributes = ["db.system.name"]
+  store {
+    ttl = "20s"
+    max_items = 5000
+  }
+  output {
+    metrics = [otelcol.exporter.prometheus.local.input]
+  }
+}
+
+otelcol.exporter.prometheus "local" {
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+  }
+}
+
+otelcol.connector.spanlogs "local" {
+  spans = true
+  output {
+    logs = [otelcol.exporter.otlphttp.loki.input]
+  }
+}
+
+otelcol.exporter.otlphttp "loki" {
+  client {
+    endpoint = "http://loki:3100/otlp"
+  }
+}
+
+// The worker sends native Grafana spans through a restricted SSH pipe.
+otelcol.receiver.otlp "worker" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+  output {
+    traces = [otelcol.processor.filter.worker.input]
+  }
+}
+
+otelcol.processor.filter "worker" {
+  error_mode = "propagate"
+  traces {
+    spanevent = [`true`]
+  }
+  output {
+    traces = [otelcol.processor.transform.worker.input]
+  }
+}
+
+otelcol.processor.transform "worker" {
+  error_mode = "propagate"
+  trace_statements {
+    context = "resource"
+    statements = [`set(attributes["service.name"], "worker-grafana")`]
+  }
+  trace_statements {
+    context = "span"
+    statements = [
+      `set(attributes["http.response.status_code"], attributes["http.status_code"]) where attributes["http.status_code"] != nil`,
+      `set(attributes["http.request.method"], attributes["http.method"]) where attributes["http.method"] != nil`,
+      `set(kind, SPAN_KIND_SERVER) where kind == SPAN_KIND_INTERNAL and attributes["http.request.method"] != nil`,
+      `set(trace_state, "")`,
+    ]
+  }
+  output {
+    traces = [otelcol.processor.transform.sanitize.input]
   }
 }

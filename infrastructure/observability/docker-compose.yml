@@ -23,8 +23,8 @@ x-beyla: &beyla
   image: grafana/beyla:3.46.0@sha256:59db110eff6293c87382f6e80d74ccfc3040de79fe33a273634745c320d6a1d4
   profiles: [tracing]
   restart: unless-stopped
-  mem_limit: 512m
-  cpus: 0.5
+  mem_limit: 384m
+  cpus: 0.35
   cap_drop: [ALL]
   cap_add: [BPF, PERFMON, SYS_PTRACE, DAC_READ_SEARCH, CHECKPOINT_RESTORE, NET_RAW]
   security_opt: ["no-new-privileges:true"]
@@ -40,13 +40,123 @@ services:
       BEYLA_OPEN_PORT: "2283"
       OTEL_SERVICE_NAME: immich
 
-  beyla-proxy:
+  beyla-authentik:
     <<: *beyla
-    pid: container:infrastructure-nginx_proxy-1
+    pid: container:infrastructure-server-1
     environment:
       <<: *beyla-env
-      BEYLA_OPEN_PORT: "443"
-      OTEL_SERVICE_NAME: reverse-proxy
+      BEYLA_OPEN_PORT: "9000"
+      OTEL_SERVICE_NAME: authentik
+
+  beyla-jellyfin:
+    <<: *beyla
+    pid: container:jellyfin
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "8096"
+      OTEL_SERVICE_NAME: jellyfin
+
+  beyla-nextcloud:
+    <<: *beyla
+    pid: container:nextcloud-app
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "80"
+      OTEL_SERVICE_NAME: nextcloud
+
+  beyla-n8n:
+    <<: *beyla
+    pid: container:infrastructure-n8n-1
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "5678"
+      OTEL_SERVICE_NAME: n8n
+
+  beyla-sonarr:
+    <<: *beyla
+    pid: container:sonarr
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "8989"
+      OTEL_SERVICE_NAME: sonarr
+
+  beyla-radarr:
+    <<: *beyla
+    pid: container:radarr
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "7878"
+      OTEL_SERVICE_NAME: radarr
+
+  beyla-prowlarr:
+    <<: *beyla
+    pid: container:prowlarr
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "9696"
+      OTEL_SERVICE_NAME: prowlarr
+
+  beyla-lidarr:
+    <<: *beyla
+    pid: container:lidarr
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "8686"
+      OTEL_SERVICE_NAME: lidarr
+
+  beyla-bazarr:
+    <<: *beyla
+    pid: container:bazarr
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "6767"
+      OTEL_SERVICE_NAME: bazarr
+
+  beyla-seerr:
+    <<: *beyla
+    pid: container:jellyseerr
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "5055"
+      OTEL_SERVICE_NAME: seerr
+
+  beyla-qbittorrent:
+    <<: *beyla
+    pid: container:qbittorrent
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "8080"
+      OTEL_SERVICE_NAME: qbittorrent
+
+  beyla-osrm:
+    <<: *beyla
+    pid: container:our-new-home-osrm-1
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "5000"
+      OTEL_SERVICE_NAME: osrm
+
+  beyla-flaresolverr:
+    <<: *beyla
+    pid: container:flaresolverr
+    environment:
+      <<: *beyla-env
+      BEYLA_OPEN_PORT: "8191"
+      OTEL_SERVICE_NAME: flaresolverr
+
+  trace-relay:
+    image: nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    restart: unless-stopped
+    entrypoint: [nginx, -g, "daemon off;"]
+    user: "101:101"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./tracing/relay.conf:/etc/nginx/nginx.conf:ro
+      - ../infrastructure/nginx_proxydata/data/trace:/run/trace
+    networks: [tracing]
 
   loki:
     image: grafana/loki:3.7.11
@@ -98,6 +208,7 @@ services:
     networks: [observability, log_api]
 
   prometheus:
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus, --web.enable-remote-write-receiver]
     image: prom/prometheus:v3.17.0
     restart: unless-stopped
     volumes:
@@ -166,6 +277,7 @@ services:
     networks: [tracing]
 
   alloy:
+    ports: ["127.0.0.1:4317:4317"]
     image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
     restart: unless-stopped
     command: [run, --disable-reporting, --storage.path=/tmp/alloy, /etc/alloy/config.alloy]
@@ -178,4 +290,4 @@ services:
     security_opt: ["no-new-privileges:true"]
     volumes:
       - ./tracing/config.alloy:/etc/alloy/config.alloy:ro
-    networks: [tracing]
+    networks: [tracing, observability]
