@@ -13,3 +13,9 @@ datasources:
     type: loki
     access: proxy
     url: http://loki:3100
+    jsonData:
+      derivedFields:
+        - name: TraceID
+          matcherRegex: 'tid=([0-9a-f]{32})'
+          datasourceUid: homelab-tempo
+          url: '$${__value.raw}'
