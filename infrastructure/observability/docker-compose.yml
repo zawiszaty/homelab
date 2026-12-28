@@ -1,9 +1,12 @@
 networks:
+  tracing:
+    internal: true
   log_api:
     internal: true
   observability:
 
 volumes:
+  tempo_data:
   grafana_data:
   loki_data:
   promtail_positions:
@@ -106,4 +109,37 @@ services:
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
       - "3000:3000"
-    networks: [observability]
+    networks: [observability, tracing]
+
+  tempo:
+    image: grafana/tempo:3.1.2@sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731
+    restart: unless-stopped
+    command:
+      - -config.file=/etc/tempo.yml
+      - -backend-worker.compaction.block-retention=168h
+      - -backend-scheduler.provider.work.compaction.block-retention=168h
+    mem_limit: 1g
+    cpus: 1
+    environment:
+      GOMEMLIMIT: 800MiB
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./tracing/tempo.yml:/etc/tempo.yml:ro
+      - tempo_data:/var/tempo
+    networks: [tracing]
+
+  alloy:
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+    restart: unless-stopped
+    command: [run, --disable-reporting, --storage.path=/tmp/alloy, /etc/alloy/config.alloy]
+    user: "65534:65534"
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 384m
+    cpus: 0.5
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./tracing/config.alloy:/etc/alloy/config.alloy:ro
+    networks: [tracing]

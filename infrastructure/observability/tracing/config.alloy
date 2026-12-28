@@ -1,0 +1,46 @@
+otelcol.receiver.otlp "local" {
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+  output {
+    traces = [otelcol.processor.transform.sanitize.input]
+  }
+}
+
+// Keep only service identity and protocol metadata. Paths can contain tokens.
+otelcol.processor.transform "sanitize" {
+  error_mode = "propagate"
+  trace_statements {
+    context = "resource"
+    statements = [`keep_keys(attributes, ["service.name"])`]
+  }
+  trace_statements {
+    context = "span"
+    statements = [
+      `keep_keys(attributes, ["http.request.method", "http.response.status_code", "db.system.name", "rpc.system"])`,
+      `set(name, "request")`,
+      `set(name, attributes["http.request.method"]) where attributes["http.request.method"] != nil`,
+      `set(status.message, "")`,
+    ]
+  }
+  output {
+    traces = [otelcol.processor.batch.local.input]
+  }
+}
+
+otelcol.processor.batch "local" {
+  timeout = "2s"
+  send_batch_size = 512
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo:4317"
+    tls {
+      insecure = true
+    }
+  }
+}
