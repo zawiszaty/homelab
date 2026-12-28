@@ -1,0 +1,135 @@
+- name: Generate the worker identity locally
+  hosts: serwer1
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Create a dedicated SSH client
+      user:
+        name: trace-forward
+        system: true
+        shell: /usr/sbin/nologin
+        home: /var/lib/trace-forward
+        generate_ssh_key: true
+        ssh_key_type: ed25519
+        ssh_key_file: .ssh/id_ed25519
+      register: trace_client
+
+- name: Configure trace collection on the NAS
+  hosts: nas
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Check that the local TCP client is installed
+      command: test -x /usr/bin/nc
+      changed_when: false
+    - name: Read the NAS public host key
+      slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      register: trace_host_key
+    - name: Create a dedicated receiver account
+      user:
+        name: trace-forward
+        system: true
+        home: /var/lib/trace-forward
+        shell: /bin/sh
+        password_lock: true
+    - file:
+        path: /var/lib/trace-forward/.ssh
+        state: directory
+        owner: trace-forward
+        mode: '0700'
+    - name: Permit only the worker to stream to the local collector
+      copy:
+        dest: /var/lib/trace-forward/.ssh/authorized_keys
+        owner: trace-forward
+        mode: '0600'
+        content: |
+          restrict,from="{{ hostvars['serwer1'].ansible_host }}",command="/usr/bin/nc 127.0.0.1 4317" {{ hostvars['serwer1'].trace_client.ssh_public_key }}
+    - name: Install sensor reconciliation units
+      copy:
+        dest: "/etc/systemd/system/homelab-tracing.{{ item.key }}"
+        mode: '0644'
+        content: "{{ item.value }}"
+      loop:
+        - key: service
+          value: |
+            [Unit]
+            After=docker.service
+            [Service]
+            Type=oneshot
+            TimeoutStartSec=5min
+            ExecStart=/bin/bash {{ remote_dir }}/infrastructure/observability/tracing/reconcile.sh
+        - key: timer
+          value: |
+            [Timer]
+            OnBootSec=2min
+            OnUnitInactiveSec=2min
+            [Install]
+            WantedBy=timers.target
+    - systemd:
+        name: homelab-tracing.timer
+        state: started
+        enabled: true
+        daemon_reload: true
+
+- name: Instrument the worker Grafana server
+  hosts: serwer1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Pin the NAS public host key
+      copy:
+        dest: /var/lib/trace-forward/.ssh/known_hosts
+        mode: '0644'
+        content: "{{ hostvars['nas'].ansible_host }} {{ hostvars['nas'].trace_host_key.content | b64decode }}"
+    - name: Install loopback-only OTLP socket
+      copy:
+        dest: /etc/systemd/system/trace-forward.socket
+        mode: '0644'
+        content: |
+          [Socket]
+          ListenStream=127.0.0.1:4317
+          Accept=yes
+          MaxConnections=4
+          [Install]
+          WantedBy=sockets.target
+    - name: Connect one SSH stream per local gRPC connection
+      copy:
+        dest: /etc/systemd/system/trace-forward@.service
+        mode: '0644'
+        content: |
+          [Service]
+          User=trace-forward
+          StandardInput=socket
+          StandardOutput=socket
+          StandardError=journal
+          NoNewPrivileges=yes
+          ProtectSystem=strict
+          ExecStart=/usr/bin/ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 -o ServerAliveInterval=20 trace-forward@{{ hostvars['nas'].ansible_host }}
+    - systemd:
+        name: trace-forward.socket
+        state: started
+        enabled: true
+        daemon_reload: true
+    - file:
+        path: /etc/systemd/system/grafana-server.service.d
+        state: directory
+        mode: '0755'
+    - name: Enable the native Grafana OTLP exporter
+      copy:
+        dest: /etc/systemd/system/grafana-server.service.d/tracing.conf
+        mode: '0644'
+        content: |
+          [Unit]
+          After=trace-forward.socket
+          [Service]
+          Environment=GF_TRACING_OPENTELEMETRY_OTLP_ADDRESS=127.0.0.1:4317
+          Environment=GF_TRACING_OPENTELEMETRY_OTLP_PROPAGATION=w3c
+          Environment=GF_TRACING_OPENTELEMETRY_SAMPLER_TYPE=const
+          Environment=GF_TRACING_OPENTELEMETRY_SAMPLER_PARAM=1
+      register: trace_exporter
+    - systemd:
+        name: grafana-server
+        daemon_reload: true
+        state: restarted
+      when: trace_exporter.changed
