@@ -120,7 +120,7 @@ services:
           - ./jellyseerr/jelly-bridge:/data/JellyBridge
 
   autosubsync:
-    image: mrorbitman/subsyncarr:1.6.0
+    image: mrorbitman/subsyncarr:1.6.1
     container_name: autosubsync
     environment:
       - TZ=Etc/UTC
